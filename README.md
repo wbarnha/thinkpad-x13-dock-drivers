@@ -78,6 +78,13 @@ Verified after the replug:
 
 Lesson for next time: attach the dock **before** installing the driver, or after a hot-plug install finishes and the GPU/xHCI show errors, **unplug/replug the TB cable once** (or reboot with the dock attached). The intermediate Code 31/43/10 were hot-plug enumeration problems, not a driver or hardware fault.
 
+### Follow-up 16:33:38: TB link bounce -> nvlddmkm Event 14 -> GPU Code 43, recovered by device restart (no BSOD)
+
+- 16:33:38: the Thunderbolt link bounced (`nhi` 9003 disconnected -> 9002 connected 2 s later); in the same second `nvlddmkm` logged **Event ID 14**: `\Device\Video7 | GPU recovery action changed from 0x0 (None) to 0x1 (GPU Reset Required)`. The GPU came back as **Code 43** (`CM_PROB_FAILED_POST_START`) while the dock xHCI and audio stayed OK. No BugCheck, no minidump, no LiveKernelReport - this was a GPU reset request, not a BSOD.
+- 16:37: elevated `pnputil /restart-device "PCI\VEN_10DE&DEV_1C8D&SUBSYS_506717AA&REV_A1\8&274C91CE&1&0008000800E4"` restored it: GPU `Status=OK`, `nvidia-smi` exit 0 (36-38 C, 4096 MiB). Log: `logs\restart-gpu-20261228-1638.log`.
+- Recovery recipe if the GPU shows Code 43 after a link bounce: restart the GPU device (Device Manager > Display adapters > NVIDIA GeForce GTX 1050 > Restart, or the `pnputil /restart-device` command above, elevated) or unplug/replug the Thunderbolt cable. If it recurs often, check the dock's captive cable and PSU seating first.
+- Note: this event happened while the dock was idle (no game process, no 7 Days to Die logs) and no external monitor was attached; it is a link/power/reset glitch rather than a workload crash.
+
 ### Cleanup done at user request: VB-Audio Virtual Cable uninstalled (2026-12-28 16:21-16:22)
 
 - Official uninstaller `VBCABLE_Setup_x64.exe -u -h` (exit 0) removed the working cable device `ROOT\MEDIA\0000`, its CABLE endpoints, and the uninstall entry.
@@ -289,7 +296,7 @@ Optional functional test: Task Manager -> Performance shows `GPU 1: NVIDIA GeFor
 | --- | --- |
 | `extracted\582.78\` (~3.4 GB) | 7-Zip extraction of the NVIDIA installer (`Display.Driver\nvlti.inf`, `HDAudio\nvhda.inf`, ...). Safe to delete; `Install-DockGpuDriver.ps1 -StageOnly` / `Get-DockDrivers.ps1` re-extract on demand |
 | `dock-firmware-V003\` | Extracted copy of the Lenovo dock firmware zip (reference only; never run `UpdateTBTFW.CMD`) |
-| `logs\` | Transcripts: `install-20261228-133026.log` (pre-stage; trailing false "not found" error is the fixed post-check parser bug), `restart-devices-20261228-1614.log` (hot-plug restart attempts), `uninstall-vbcable-20261228.log` (VB-Audio removal) |
+| `logs\` | Transcripts: `install-20261228-133026.log` (pre-stage; trailing false "not found" error is the fixed post-check parser bug), `restart-devices-20261228-1614.log` (hot-plug restart attempts), `restart-gpu-20261228-1638.log` (GPU-only restart after the 16:33:38 link bounce), `uninstall-vbcable-20261228.log` (VB-Audio removal) |
 | `lenovo-v100044-listing.txt` | Archive listing of the local `Downloads\lenovo_thunderbolt_3_graphics_dock_driver_v100044.exe` for reference |
 
 Source references: NVIDIA 582.78 release notes / driver page (Release 580, security update for Maxwell/Volta/Pascal, 2026-09-30); Lenovo DS500314 (Graphics Dock driver V100044, firmware V003; IdeaPad 720S-13IKBR); Lenovo X13 Yoga Gen 1 BIOS `n2uuj41w` (1.61) and TB firmware `n2uth02w` (N2UTF07W/NVM21); Intel Thunderbolt driver 1.41.1379.0; eGPU.io / ThinkPad forum reports on 10DE:1C8D / 1C8C docks and Code 12 on X13-class ThinkPads.
