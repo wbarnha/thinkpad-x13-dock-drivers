@@ -17,6 +17,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-DockGpuDri
 What is committed: this README, `.gitignore`, and the four PowerShell scripts in `scripts\`.
 What is not committed: the 912 MB NVIDIA installer, Lenovo/Microsoft-style firmware reference packages, `tools\7zr.exe`, extracted files, and run logs - all fetched or regenerated locally.
 
+Stress testing: see `docs\stress-test-2026-12-28.md` and the `tests\` scripts (FurMark 2 Vulkan/OpenGL load, device lifecycle/sabotage steps, Thunderbolt runtime-D3 toggle). Headline: under FurMark load the dock GPU repeatedly failed with `nvlddmkm` Event 14 ("GPU Reset Required") -> Code 43, coinciding with Thunderbolt link re-enumeration; disabling TB runtime power management let a 90 s Vulkan run pass, but an idle link drop later still produced Code 43.
+
 ---
 
 ## 1. Bottom line
