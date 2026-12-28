@@ -126,37 +126,46 @@ Notes on the two BSODs:
 
 The machine kept crashing while idle. Crash log after copying the dumps (files now readable in
 `logs\crash\`, WinDbg installed via `winget install Microsoft.WinDbg`, `kd.exe -z <dump> -y srv*<cache>*https://msdl.microsoft.com/download/symbols -c "!analyze -v; q"`; outputs `analysis-31703.txt`,
-`analysis-26234.txt`, `analysis-27546.txt`):
+`analysis-26234.txt`, `analysis-27546.txt`, `analysis-19750.txt`, `blackbox-27546.txt`, `blackbox-19750.txt`):
 
 | # | Crash time -> boot | Bugcheck | Dump | `!analyze -v` result |
 | --- | --- | --- | --- | --- |
 | 1 | 18:00:50 -> 18:02:05 | `0x3B` | `122826-31703-01.dmp` | AV at `dxgkrnl!DXGAUTOPUSHLOCKSHARED::DXGAUTOPUSHLOCKSHARED+0x16`; stack `DXGK_VIRTUAL_GPU_PARAV::VirtualGpuDriverEscape` <- `DxgkDdiVirtualGpuDriverEscape` <- `DpiDispatchIoctl` <- `NtDeviceIoControlFile`; **PROCESS_NAME: vmwp.exe** (Hyper-V / WSL VM worker doing a vGPU escape ioctl). Followed F18 (GPU in Code 12). `FAILURE_BUCKET_ID: AV_dxgkrnl!DXGAUTOPUSHLOCKSHARED::DXGAUTOPUSHLOCKSHARED`. |
 | 2 | 18:08:56 -> 18:09:27 | `0x7E` | `122826-26234-01.dmp` | AV at **`RtUsbA64+0x1a8b4`** (stack `RtUsbA64+0x1dff`, `ks!WPP_...`); PROCESS_NAME: System. `FAILURE_BUCKET_ID: AV_RtUsbA64!unknown_function`. Confirms the 2017 Realtek USB Audio 6.3.9600.97 driver for the dock's 3.5 mm jack. |
-| 3 | 18:26:46 -> 18:27:17 | `0x18` REFERENCE_BY_POINTER | `122826-27546-01.dmp` | `nt!ObfDereferenceObjectWithTag+0x7a` <- `nt!PnpCompleteDeviceEvent+0x94` <- `nt!PnpDeviceEventWorker+0x142` (kernel PnP device-event worker over-dereferenced an object). `FAILURE_BUCKET_ID: 0x18_OVER_DEREFERENCE_nt!ObfDereferenceObjectWithTag`. No third-party module on the stack; idle. |
-| 4 | ~18:32:1x -> 18:32:27 | `0x7E` (`0xFFFFFFFFC0000005` at `0xfffff8059c533746`) | `122826-19750-01.dmp` (3,394,107 B) | Not copied/analyzed yet (needs one more UAC). No WER 1019 driver hint. Same bugcheck + exception code as #2, so RtUsbA64.sys is the prime suspect. |
+| 3 | 18:26:46 -> 18:27:17 | `0x18` REFERENCE_BY_POINTER | `122826-27546-01.dmp` | `nt!ObfDereferenceObjectWithTag+0x7a` <- `nt!PnpCompleteDeviceEvent+0x94` <- `nt!PnpDeviceEventWorker+0x142` (kernel PnP device-event worker over-dereferenced an object). `FAILURE_BUCKET_ID: 0x18_OVER_DEREFERENCE_nt!ObfDereferenceObjectWithTag`. `!blackboxpnp`: **DeviceId = the dock GPU** `PCI\VEN_10DE&DEV_1C8D&SUBSYS_506717AA&REV_A1\8&274c91ce&1&0008000800E4`, PnpEventInformation 3, PnpProblemCode **43** (CM_PROB_FAILED_POST_START), event completed (`PnpEventInProgress 0`). Followed the 18:19:40 link drop that put the GPU into Code 43. |
+| 4 | 18:31:22 -> 18:32:27 | `0x7E` (`0xC0000005` at `0xfffff8059c533746`) | `122826-19750-01.dmp` | AV at **`nt!PnpRecordBlackboxPnpEventInformation+0x42`** <- `nt!PnpProcessQueryRemoveAndEject+0x254` <- `nt!PnpProcessTargetDeviceEvent+0xe7` <- `nt!PnpDeviceEventWorker+0x28e`; PROCESS_NAME: System. `FAILURE_BUCKET_ID: AV_nt!PnpRecordBlackboxPnpEventInformation`. `!blackboxpnp`: **DeviceId = the dock GPU** `PCI\VEN_10DE&DEV_1C8D...`, PnpEventInformation 2, PnpEventInProgress 1, PnpProblemCode **24** (CM_PROB_DEVICE_NOT_THERE). Crash was 6 s after the 18:31:16 link drop - the GPU had vanished and the kernel PnP worker faulted while recording the query-remove/eject event. **Not RtUsbA64.** |
 
 Additional observations:
 
 - **WHEA-Logger Event 1** "A fatal hardware error has occurred" was logged at 18:02:40 (after crash 1) and
-  18:32:51 (after crash 4): 3304-byte `CPER` raw records (same source, two bytes differ). Not decoded yet;
-  may be a hardware/PCIe error recorded around the crashes.
+  18:32:51 (after crash 4). CPER decode (`whea-180240-501974.hex`, `whea-183251-502747.hex`): signature
+  `CPER`, revision 0x0210, severity 1, 1 section at offset 0xC8 length 0xC20, section type
+  `81212a96-09ed-4996-9471-8d729c8e69ed` = **Firmware Error Record Reference** (3104-byte opaque firmware
+  blob; the two records differ in only 2 fields). Cannot be decoded further without the vendor record
+  format; they are logged right after crashes 1 and 4.
 - The WER ReportQueue contained ~50 **old LiveKernelEvent reports** (`Kernel_141_*`, `Kernel_1b0_*`,
   `Kernel_144_*`, `Kernel_124_*`, parameters `aaaaaaaaaaaaaaaa`, dumps named `WATCHDOG-20261126-*.dmp` from
   2026-11-26) that WER archived during 18:28-18:30; they are not from today's tests.
 - After boot 4 (18:32:27): the **dock is not enumerated** - no `nhi` 9002 connect event, 0 `VID_17EF` nodes,
   GPU and Realtek USB Audio non-present; host TB controller `8086:15BF` is OK. (Dock unplugged or off;
-  earlier boots re-enumerated it ~20 s after boot.) No further bugcheck as of 18:40.
+  earlier boots re-enumerated it ~20 s after boot.) No further bugcheck as of 18:45.
 
 Current risk picture for the BSOD problem (the original question):
 
-- Crashing sources found: (a) `dxgkrnl.sys` vGPU-escape path when the GPU is forced into Code 12 by
-  restarting the TB upstream port under load (Hyper-V/WSL `vmwp.exe` involved - the WSL2 VM was running);
-  (b) the 2017 Realtek USB Audio driver `RtUsbA64.sys` (confirmed crash 2, suspected crash 4); (c) a kernel
-  PnP device-event reference-count bug (`nt!PnpCompleteDeviceEvent`, crash 3) while the dock stack was
-  churning.
-- None of crashes 2-4 needed a workload; they happened 5-17 min after the previous reboot. Removing the
-  Realtek USB Audio driver (or keeping the dock unplugged) is the immediate mitigation; do not rerun
-  TB-port resets.
+- Four crashes, four distinct mechanisms, **none in nvlddmkm / NVIDIA 582.78**:
+  1. `dxgkrnl.sys` vGPU-escape AV (`DXGAUTOPUSHLOCKSHARED`) from `vmwp.exe` after F18 forced the GPU into
+     Code 12 (Hyper-V/WSL VM was running).
+  2. `RtUsbA64.sys` (2017 Realtek USB Audio 6.3.9600.97) AV during idle.
+  3. `nt` PnP device-event worker over-deref (`PnpCompleteDeviceEvent`, `0x18`) while processing the dock
+     GPU's Code 43 state after a link drop.
+  4. `nt` PnP device-event worker AV (`PnpRecordBlackboxPnpEventInformation`) while processing the dock
+     GPU's disappearance (problem 24, CM_PROB_DEVICE_NOT_THERE) 6 s after a link drop.
+- Crashes 3 and 4 are Windows kernel PnP-worker bugs triggered by the dock GPU dropping out (the sporadic
+  link drops from F4-F12); crash 2 is the obsolete Realtek driver; crash 1 needs the GPU in Code 12 plus
+  Hyper-V vGPU activity.
+- Mitigations: remove/disable the 2017 Realtek USB Audio driver (or leave the dock unplugged), avoid
+  triggering more GPU-drop events until then, and never re-run TB-port resets under load. Switching the
+  NVIDIA kernel driver to `nvdriver-windows` would not address any of these four stacks.
 
 ## Revised working hypothesis (after F4-F10)
 
