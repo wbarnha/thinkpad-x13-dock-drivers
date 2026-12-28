@@ -31,11 +31,34 @@ FurMark 2.10.2.0 was installed via `winget install Geeks3D.FurMark.2` (Inno Setu
 | F8 | Host PM re-enabled too (17:11:20, original settings) | 3 s later (17:11:23) link drop: 9003 + Event 14 + 9002; another 9003/9002 at 17:11:34; GPU auto-restarted and came back **OK** at 17:11:41 (nvidia-smi OK, 53 C P8); RTD3 cycling resumed: 9007 at 17:11:51, 9008+9003+9002 at 17:11:54, 9007 at 17:12:13. | automatic (device re-enumerated OK) |
 | F9 | FurMark Vulkan 60 s with PM enabled (17:12:22) | **Passed**: 100% util, peak 70 C, GPU OK, zero events during run (NHI stayed in RTD3). FurMark exit code `-1073741819` (0xC0000005) at teardown - app-level exit crash, GPU stayed OK. | - |
 | F10 | Passive watch 17:14:42-17:18:48 (240 s, poll 5 s, no other activity) | **0** link disconnects (9003), 0 RTD3 events, 0 Event 14; GPU stayed OK (48 C, P8). | - |
-| F11 | FurMark Vulkan 300 s soak (17:19-...) | see test log below | |
+| F11 | FurMark Vulkan 300 s soak (17:19:11, PM enabled) | **Failed at +36 s** (17:19:48, peak 64 C): Event 14 + `nhi` 9008/9003/9002 -> **Code 43** (6 samples). | elevated restart-device at 17:21 (inside matrix startup) |
+| F12 | FurMark Vulkan 300 s soak (17:29:04, PM enabled, GPU OK) | **Passed**: 49 samples, 100% util, **peak 78 C**, GPU OK after (65 C, P8), **0 events during run**; elapsed 312.6 s. FurMark exit code `-1073741819` at teardown (GPU unaffected). | - |
+| F13 | TamperMatrix, idle, 17:21:12-17:25:59 (`tests\Invoke-TamperMatrix.ps1`) | See "TamperMatrix findings" below. Every GPU PnP restart/disable-enable/remove caused a TB link bounce (`nhi` 9008/9003/9002); the GPU came back OK each time. `stop-container` wedged NVML ("GPU is lost") without any event; `remove-scan-gpu` re-enumerated as driverless "Video Controller (VGA Compatible)" then auto-installed NVIDIA from DriverStore and ended OK. | matrix's own `pnputil /restart-device` + PnP reinstall |
 
 No BSOD / BugCheck / minidump / LiveKernelReport was produced by any of the above; Windows stopped the
 device with Code 43 (or auto-restarted it) and logged nvlddmkm Event 14 each time a drop hit an active
 GPU.
+
+### TamperMatrix findings (F13, idle, 17:21:12-17:25:59, log `logs\stress\matrix-20261228-172112.log`)
+
+Started from GPU Code 43 (left over from F11); the matrix's startup recovery (`pnputil /restart-device`)
+restored it to OK before the first step.
+
+| Step | What happened | Outcome |
+| --- | --- | --- |
+| `stop-container` | `Stop-Service NVDisplay.ContainerLocalSystem`, 3 s, `Start-Service` | PnP stayed `OK`, but 14 s later `nvidia-smi` failed: `Unable to determine the device handle for GPU0: 0000:0C:00.0: GPU is lost. Reboot the system to recover this GPU`. No `nhi`/`nvlddmkm` event at that moment. |
+| `restart-xhci` | `pnputil /restart-device` dock xHCI `8086:15D4` | pnputil printed `System reboot is needed to complete configuration operations!`; 17:22:08 Event 14 + 9008/9003/9002 -> GPU **Code 43** (recovered by the matrix's restart-device; next step shows GPU OK). xHCI itself stayed OK. |
+| `nvhda-disable` | `sc config NVHDA start= disabled` + restart codec | Codec `Error / CM_PROB_DISABLED_SERVICE`; GPU unaffected (50 C P8). |
+| `nvhda-restore` | `sc config NVHDA start= demand` + restart codec | Codec back to `OK`, `NVHDA.Start=3`. |
+| `restart-codec` | restart codec | OK. |
+| `restart-gpu` | restart GPU | GPU OK (50 C P0 -> 48 C P8); link bounce at 17:24:09 (9008/9003/9002), RTD3 re-entered 17:24:29 (9007). |
+| `disable-enable-gpu` | disable, 4 s, enable | Disabled -> `CM_PROB_DISABLED`, enabled -> OK (50 C P0 -> 48 C P8); link bounce at 17:24:36 (9008/9003/9002), 9007 at 17:24:56. |
+| `remove-scan-gpu` | remove GPU, 3 s, `pnputil /scan-devices` | Removed -> `CM_PROB_NOT_CONFIGURED` for >14 s; link bounce at 17:25:11 (9008/9003/9002). Device re-enumerated at 17:25:45 as generic **`Video Controller (VGA Compatible)`** with empty driver properties (`nvidia-smi` unusable); Windows then installed NVIDIA 582.78 from the DriverStore again. At 17:28:05: `Status=OK Provider=NVIDIA Version=32.0.15.8278 Inf=oem56.inf`, `nvidia-smi` 47 C P8, readiness READY. Recovery took ~2 min. |
+
+Notes: recovery messages from `Invoke-TamperMatrix.ps1`'s helper were swallowed by `[void](...)` in this run
+(cosmetic; the log still shows the before/after states). An under-load tamper attempt
+(`Invoke-LoadTamper.ps1 -Step restart-xhci` while a 300 s FurMark was running, 17:29:19) got its UAC
+prompt cancelled, so tamper-under-load and Modern Standby tests remain open.
 
 ## Revised working hypothesis (after F4-F10)
 
@@ -92,20 +115,24 @@ Representative `nvlddmkm` Event 14 (same shape each time; `\Device\VideoNN` incr
 | 17:11:20 | enable host PM (both enabled again) | 17:11:23 9003 + Event 14 + 9002; 17:11:34 9003/9002; GPU auto-restarted OK at 17:11:41; 17:11:51 9007; 17:11:54 9008/9003/9002; 17:12:13 9007 |
 | 17:12:22 | FurMark Vulkan 1280x720 60 s (PM enabled) | pass: 100% util, peak 70 C, GPU OK, 0 events during run (exit -1073741819 at teardown) |
 | 17:14:42-17:18:48 | passive watch, no activity | 0 link drops, 0 RTD3 events, GPU OK throughout |
-| 17:19:xx | FurMark Vulkan 1280x720 300 s soak (PM enabled) | see next entry / below |
+| 17:19:11 | FurMark Vulkan 300 s soak (PM enabled) | **fail at +36 s** (17:19:48, 64 C, Event 14 + 9008/9003/9002) -> Code 43 |
+| 17:21:12-17:25:59 | TamperMatrix idle (F13) | recovery at start; stop-container wedged NVML ("GPU is lost"); restart-xhci hit Event 14 + link bounce -> Code 43 (recovered); nvhda disable/restore OK; restart-gpu / disable-enable OK with link bounces; remove-scan re-enumerated as generic VGA then auto-reinstalled NVIDIA -> OK by 17:28 |
+| 17:29:04 | FurMark Vulkan 300 s soak (PM enabled) | **pass**: 49 samples, 100% util, peak 78 C, 0 events, GPU OK after; exit -1073741819 at teardown |
+| 17:29:19 | UAC prompt for `restart-xhci` tamper during FurMark | cancelled by user - not executed |
 
 *(This table is updated as tests finish.)*
 
 ## Next tests
 
 - Root cause of the link drops: physical checks (reseat the dock's captive TB3 cable in the X13, reseat
-  the dock PSU barrel connector and outlet, try the other end orientation), watch whether drops stop.
-- Tamper under load with a known-good window (no drop in progress): restart GPU, disable/enable GPU,
-  remove/scan GPU, restart downstream/upstream TB ports, restart xHCI, stop NVDisplay container,
-  disable NVHDA + restore.
+  the dock PSU barrel connector and outlet), watch whether drops stop. Consider a different TB3 cable
+  (if the dock's captive cable can be swapped - it cannot, so a different dock/host for A/B).
+- Tamper **under load** (needs UAC approvals; last prompt was cancelled): `restart-xhci`, `restart-gpu`,
+  `disable-enable-gpu`, `restart-tb-down`, `restart-tb-up`, `restart-tb-host`, `stop-container` while
+  FurMark is running and no link drop is in progress.
 - Modern Standby (S0) suspend/resume with and without TB PM.
-- Repeated FurMark runs to estimate the drop probability per minute and whether workload (Vulkan vs
-  OpenGL vs idle) changes it.
-- The FurMark exit code -1073741819 (0xC0000005) on otherwise healthy runs: check whether it also
-  happens without `--disable-traces` / with the GUI; it is app-level (GPU stays OK, windows closes),
-  not a driver failure.
+- Repeated FurMark runs to estimate drop probability per minute and whether workload type matters.
+- The FurMark exit code -1073741819 (0xC0000005) on otherwise healthy runs: check without
+  `--disable-traces` / with the GUI; it is app-level (GPU stays OK), not a driver failure.
+- Check `stop-container` recovery: is a GPU `restart-device`, a container restart, or a service start
+  enough to clear "GPU is lost"? (F13 showed PnP OK but NVML lost until the next GPU reset.)
