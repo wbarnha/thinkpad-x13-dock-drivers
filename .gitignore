@@ -1,0 +1,13 @@
+# Third-party driver packages and binaries: fetched + verified by scripts/Get-DockDrivers.ps1
+/installers/
+/extracted/
+/dock-firmware-V003/
+/tools/
+*.exe
+*.zip
+
+# Local run logs (transcripts from Install-DockGpuDriver.ps1 / troubleshooting)
+/logs/
+
+# Local analysis artifact from the Lenovo V100044 installer
+/lenovo-v100044-listing.txt
