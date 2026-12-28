@@ -167,6 +167,23 @@ Current risk picture for the BSOD problem (the original question):
   triggering more GPU-drop events until then, and never re-run TB-port resets under load. Switching the
   NVIDIA kernel driver to `nvdriver-windows` would not address any of these four stacks.
 
+### Cleanup applied 2026-12-28 18:45: 2017 Realtek USB Audio driver removed
+
+Elevated cleanup (log `logs\crash\remove-rtusb-20261228-184532.log`; dock was not connected at the time):
+
+- `pnputil /delete-driver <oem> /uninstall /force` succeeded for all five Realtek packages:
+  `oem184.inf` (rtxusbad.inf), `oem205.inf` (rtxusbad2.inf - the bound one), `oem206.inf` (rtxusbad3.inf),
+  `oem207.inf` (rtxusbsf.inf), `oem208.inf` (rtxusbwc.inf) - all 6.3.9600.97 / 2017-06-07.
+- Deleted service `RtkUsbAD`, leftover `C:\Windows\System32\drivers\RtUsbA64.sys`,
+  `C:\Program Files (x86)\Realtek\Audio` (+ empty `Realtek`), the InstallShield record
+  `InstallShield Installation Information\{0A46A65D-89AC-464C-8026-3CD44960BD04}`, and the
+  "Lenovo Thunderbolt 3 Graphics Dock USB Audio Driver" uninstall registry key.
+- Verification: 0 `rtxusb*` packages in `pnputil /enum-drivers`, 0 `rtxusb*` folders in the DriverStore,
+  service key absent, driver file absent, app entry absent.
+- Pending: reconnect the dock and confirm `USB\VID_17EF&PID_3064&MI_00` binds to the inbox USB audio class
+  driver (`usbaudio2.inf` / `usbaudio.inf` / `wdma_usb.inf`) instead of `RtUsbA64.sys`, then repeat the
+  idle/FurMark soak to confirm the 0x7E source is gone. Do NOT reinstall the Lenovo V100044 package.
+
 ## Revised working hypothesis (after F4-F10)
 
 The primary fault is **sporadic Thunderbolt link drops**: the dock disconnects for ~1-2 s and reconnects
