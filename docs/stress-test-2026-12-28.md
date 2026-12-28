@@ -34,10 +34,16 @@ FurMark 2.10.2.0 was installed via `winget install Geeks3D.FurMark.2` (Inno Setu
 | F11 | FurMark Vulkan 300 s soak (17:19:11, PM enabled) | **Failed at +36 s** (17:19:48, peak 64 C): Event 14 + `nhi` 9008/9003/9002 -> **Code 43** (6 samples). | elevated restart-device at 17:21 (inside matrix startup) |
 | F12 | FurMark Vulkan 300 s soak (17:29:04, PM enabled, GPU OK) | **Passed**: 49 samples, 100% util, **peak 78 C**, GPU OK after (65 C, P8), **0 events during run**; elapsed 312.6 s. FurMark exit code `-1073741819` at teardown (GPU unaffected). | - |
 | F13 | TamperMatrix, idle, 17:21:12-17:25:59 (`tests\Invoke-TamperMatrix.ps1`) | See "TamperMatrix findings" below. Every GPU PnP restart/disable-enable/remove caused a TB link bounce (`nhi` 9008/9003/9002); the GPU came back OK each time. `stop-container` wedged NVML ("GPU is lost") without any event; `remove-scan-gpu` re-enumerated as driverless "Video Controller (VGA Compatible)" then auto-installed NVIDIA from DriverStore and ended OK. | matrix's own `pnputil /restart-device` + PnP reinstall |
+| F14 | **Under load** (FurMark 100%, 63 C): `restart-xhci` dock xHCI (17:49:29) | No effect on the GPU or FurMark: +11 s 68 C/100%/P0, +31 s 70 C/100%/P0, no events from the step. An unrelated link drop landed later at 17:51:11 (Event 14 + 9008/9003/9002; 17:51:32-34 9003/9002); GPU auto-restarted OK (arrival 17:51:36); FurMark exited 17:51:42 (exit -1073741819, elapsed 140.1 s). End OK 58 C P8. | automatic |
+| F15 | **Under load** (100%, 61 C): `restart-gpu` (17:54:27) | FurMark exited by +14 s (exit -1073741819); GPU OK (53 C P3 -> P8 51 C); events 17:54:33 9008/9003/9002, 17:54:54 9007; no Event 14. End OK 50 C P8. | automatic (GPU restart) |
+| F16 | **Under load** (100%, 62 C): `restart-tb-down` - dock TB downstream port `15D3 ...4DD1611098B7D00008` (17:55:39) | pnputil success; +14 s FurMark still alive but GPU util dropped to **0%** (P0, 53 C); events 17:55:46 9008/9003/9002, 17:56:13 9007; +36 s FurMark exited (exit -1073741819, elapsed 56.3 s). GPU PnP stayed OK throughout; end OK 49 C P8. | app crash only |
+| F17 | **Under load** (95%, 62 C): `stop-container` (17:57:20) | Service stopped 3 s and restarted; FurMark kept running at 97% util (64 -> 67 -> 69 C, P0); no events; FurMark ended 17:58:57 (elapsed 105.1 s, exit -1073741819). End OK 56 C P8. Unlike idle F13, no "GPU is lost" this time. | none needed |
+| F18 | **Under load** (99-100%, 65 C): `restart-tb-up` - dock TB upstream port `15D3 ...U4DD1611098B7D00000` (17:59:27) | pnputil success; events 17:59:36 9008/9003/9002, 18:00:33 9007. At +54 s: FurMark exited, GPU and dock xHCI **Error / CM_PROB_NORMAL_CONFLICT (Code 12)**, codec **Absent**, `nvidia-smi: Failed to initialize NVML: Not Found`. FurMark ended 18:00:43 (elapsed 83 s, exit -1073741819). Script's recovery `pnputil /restart-device GPU` started, then the machine **bugchecked**: **0x3B SYSTEM_SERVICE_EXCEPTION** (0xC0000005 at `0xfffff80730aece76`), WER 1019: "Possibly related driver: **dxgkrnl.sys**". Boot 18:02:05; dump `C:\Windows\Minidump\122826-31703-01.dmp` (4,733,094 B). After reboot the dock re-enumerated at 18:02:38 and was READY again. | reboot |
+| F19 | **Second bugcheck ~7 min after the reboot** (boot 18:02:05, crash ~18:09:1x, idle) | **0x7E SYSTEM_THREAD_EXCEPTION_NOT_HANDLED** (0xFFFFFFFFC0000005 at `0xfffff80364e9a8b4`), WER 1019: "Possibly related driver: **RtUsbA64.sys**" = Realtek USB Audio **6.3.9600.97** (2017-06-14, service `RtkUsbAD`, `oem205.inf` / `rtxusbad.inf`) for the dock's 3.5 mm jack (`USB\VID_17EF&PID_3064&MI_00`). Boot 18:09:27; dump `C:\Windows\Minidump\122826-26234-01.dmp` (5,379,497 B). | reboot |
 
-No BSOD / BugCheck / minidump / LiveKernelReport was produced by any of the above; Windows stopped the
-device with Code 43 (or auto-restarted it) and logged nvlddmkm Event 14 each time a drop hit an active
-GPU.
+No BSOD occurred during F1-F17 (all failures were Code 43 / app crashes). **F18 and F19 each produced a
+BSOD** (`0x3B` in `dxgkrnl.sys` while recovering from the under-load upstream-port restart, and `0x7E`
+in the 2017 Realtek USB Audio driver `RtUsbA64.sys` minutes after the reboot). Details in "BSODs" below.
 
 ### TamperMatrix findings (F13, idle, 17:21:12-17:25:59, log `logs\stress\matrix-20261228-172112.log`)
 
@@ -56,9 +62,65 @@ restored it to OK before the first step.
 | `remove-scan-gpu` | remove GPU, 3 s, `pnputil /scan-devices` | Removed -> `CM_PROB_NOT_CONFIGURED` for >14 s; link bounce at 17:25:11 (9008/9003/9002). Device re-enumerated at 17:25:45 as generic **`Video Controller (VGA Compatible)`** with empty driver properties (`nvidia-smi` unusable); Windows then installed NVIDIA 582.78 from the DriverStore again. At 17:28:05: `Status=OK Provider=NVIDIA Version=32.0.15.8278 Inf=oem56.inf`, `nvidia-smi` 47 C P8, readiness READY. Recovery took ~2 min. |
 
 Notes: recovery messages from `Invoke-TamperMatrix.ps1`'s helper were swallowed by `[void](...)` in this run
-(cosmetic; the log still shows the before/after states). An under-load tamper attempt
-(`Invoke-LoadTamper.ps1 -Step restart-xhci` while a 300 s FurMark was running, 17:29:19) got its UAC
-prompt cancelled, so tamper-under-load and Modern Standby tests remain open.
+(cosmetic; the log still shows the before/after states). The first under-load tamper attempt (17:29:19)
+had its UAC prompt cancelled; the tests below were then run with one UAC prompt each via
+`tests\Invoke-UnderLoadTest.ps1` (recover -> FurMark -> wait for >=80% util -> sabotage -> snapshots ->
+events).
+
+### Under-load tamper tests F14-F19 (all with FurMark Vulkan 1280x720 at 95-100% util)
+
+Logs: `logs\stress\underload-<timestamp>-<step>\transcript.log` + `furmark-gpudata.csv`.
+
+| # | Step (abstraction) | GPU under test | What broke | Recovered? |
+| --- | --- | --- | --- | --- |
+| F14 | `restart-xhci` (dock USB controller `8086:15D4`) | 100%, 63-70 C, P0 | Nothing from the step; later unrelated link drop (17:51:11) -> Event 14, auto-restart OK, FurMark crashed | automatic |
+| F15 | `restart-gpu` (GPU device) | 100%, 61 C, P0 | FurMark crashed (0xC0000005); GPU back OK in <14 s; link bounce 9008/9003/9002 | automatic |
+| F16 | `restart-tb-down` (dock TB downstream switch port `15D3 ...08`) | 100%, 62 C, P0 | GPU util fell to 0%, FurMark crashed ~36 s later; link bounce; GPU PnP stayed OK | GPU OK, app crashed |
+| F17 | `stop-container` (NVDisplay.ContainerLocalSystem 3 s) | 95-97%, 62-69 C, P0 | Nothing; FurMark completed | - |
+| F18 | `restart-tb-up` (dock TB upstream switch port `15D3 ...U4DD...`) | 99-100%, 65 C, P0 | GPU + dock xHCI -> **Code 12** (`CM_PROB_NORMAL_CONFLICT`), audio codec gone, FurMark crashed; **BSOD 0x3B in dxgkrnl.sys** during recovery | reboot (18:02:05) |
+| F19 | (after reboot, idle) | - | **BSOD 0x7E in RtUsbA64.sys** (Realtek USB Audio 2017) ~7 min after boot | reboot (18:09:27) |
+
+### BSODs produced by the stress campaign
+
+| # | Time (crash -> boot) | Bugcheck | Parameters | WER 1019 "possibly related driver" | Dump |
+| --- | --- | --- | --- | --- | --- |
+| 1 | ~18:01:5x -> 18:02:05 | `0x3B SYSTEM_SERVICE_EXCEPTION` | `0xC0000005` (access violation), fault addr `0xfffff80730aece76`, `0xffff860ecb18dd60`, `0x0` | `dxgkrnl.sys` (DirectX Graphics kernel) | `C:\Windows\Minidump\122826-31703-01.dmp` (4,733,094 B, 18:02:32) |
+| 2 | ~18:09:1x -> 18:09:27 | `0x7E SYSTEM_THREAD_EXCEPTION_NOT_HANDLED` | `0xFFFFFFFFC0000005`, fault addr `0xfffff80364e9a8b4`, `0xffffed81025bef98`, `0xffffed81025be7b0` | `RtUsbA64.sys` (Realtek USB Audio 6.3.9600.97, 2017-06-14) | `C:\Windows\Minidump\122826-26234-01.dmp` (5,379,497 B, 18:09:49) |
+
+Notes on the two BSODs:
+
+- **BSOD 1 (0x3B, dxgkrnl.sys)** was triggered by F18: restarting the dock's Thunderbolt *upstream* switch
+  port while FurMark was at 100% left the GPU and the dock xHCI in Code 12 (`CM_PROB_NORMAL_CONFLICT`)
+  and removed the audio codec; the recovery `pnputil /restart-device GPU` was running when the DirectX
+  Graphics kernel hit an access violation. The transcript ends mid-recovery (machine died).
+- **BSOD 2 (0x7E, RtUsbA64.sys)** happened ~7 minutes after the first reboot, while the machine was idle
+  (no stress test running). `RtUsbA64.sys` is the 2017 Realtek USB Audio kernel driver from the old Lenovo
+  V100044 bundle, bound to the dock's 3.5 mm audio (`USB\VID_17EF&PID_3064&MI_00`, `Realtek USB Audio`,
+  `oem205.inf`, service `RtkUsbAD`). After the first reboot the dock had re-enumerated (TB connected
+  18:02:38) and this device loaded; it is not the NVIDIA driver and was not being touched by the tests at
+  that moment. This is the same class of old third-party kernel driver that the original Lenovo bundle
+  brought in; the design kept it because it made the 3.5 mm jack work.
+- Minidumps are not readable by a normal user (`C:\Windows\Minidump` needs elevation) and no debugger is
+  installed; the bugcheck codes, parameters and WER driver hints above come from the System event log
+  (Event 1001/1019 at 18:02:37 and 18:09:53, Event 41 at 18:02:12 and 18:09:33). The `minidump` Python
+  package is installed and a parser is ready once the dumps can be copied to a readable folder (one UAC
+  prompt) or the machine is rebooted with the dumps read by an elevated helper.
+- State after reboot 2 (18:09:27): GPU `OK` (NVIDIA 32.0.15.8278, `nvidia-smi` 38-39 C P8), dock xHCI
+  `OK`, `NVIDIA High Definition Audio` `OK`, `Realtek USB Audio` `OK` (still the 2017 driver). No further
+  bugcheck as of 18:25.
+
+### Immediate recommendations from F18/F19
+
+1. **Do not repeat `restart-tb-up` / `restart-tb-host` under GPU load** (it produced Code 12 + BSOD 0x3B).
+   `restart-tb-down`, `restart-gpu`, `restart-xhci`, `stop-container` were survived under load (app crash
+   at worst).
+2. **Get rid of the 2017 Realtek USB Audio driver** for the dock (`oem205.inf`/`RtkUsbAD`, driver
+   `RtUsbA64.sys` 6.3.9600.97) or disable the device: either uninstall the Realtek USB Audio driver
+   package and let the inbox `usbaudio2.sys` class driver handle `USB\VID_17EF&PID_3064&MI_00` (the jack
+   should still work as a generic USB audio device), or disable the device if the jack is not needed.
+   This is now the most likely BSOD source left in the stack.
+3. Once the dumps are readable, run `!analyze -v` (or the Python minidump parser) on `122826-31703-01.dmp`
+   and `122826-26234-01.dmp` to confirm the faulting stack (`dxgkrnl.sys` / `RtUsbA64.sys`).
 
 ## Revised working hypothesis (after F4-F10)
 
@@ -92,6 +154,8 @@ Artifacts are in `logs\stress\` (git-ignored):
 - `watch-20261228-171442\` (F10): `watch.log`: `WATCH end 17:18:48 link_disconnects(9003)=0 rtd3_enter(9007)=0 rtd3_exit(9008)=0 event14=0 gpu_end=OK/CM_PROB_NONE`; `samples.csv` 48 rows.
 - `tamper-20261228-164452-restart-gpu.log`, `tamper-20261228-164809-restart-gpu.log`, `tamper-20261228-170814-restart-gpu.log`: Code 43 -> OK each time, `nvidia-smi` OK.
 - `pm-20261228-165016-disable-both.log`, `pm-20261228-170920-enable-xhci.log`, `pm-20261228-171120-enable-host.log`.
+- `underload-20261228-174918-restart-xhci\`, `underload-20261228-175416-restart-gpu\`, `underload-20261228-175527-restart-tb-down\`, `underload-20261228-175704-stop-container\`, `underload-20261228-175915-restart-tb-up\` (F14-F18): `transcript.log` + `furmark-gpudata.csv` per step.
+- `C:\Windows\Minidump\122826-31703-01.dmp` (BSOD 1), `C:\Windows\Minidump\122826-26234-01.dmp` (BSOD 2) - local only, not committed.
 
 Representative `nvlddmkm` Event 14 (same shape each time; `\Device\VideoNN` increments):
 `\Device\Video11 | GPU recovery action changed from 0x0 (None) to 0x1 (GPU Reset Required) | 0 | 0 | 0 | 0 | 2 | 0 | 48 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 170 | 192 | 0 ...`
@@ -119,20 +183,31 @@ Representative `nvlddmkm` Event 14 (same shape each time; `\Device\VideoNN` incr
 | 17:21:12-17:25:59 | TamperMatrix idle (F13) | recovery at start; stop-container wedged NVML ("GPU is lost"); restart-xhci hit Event 14 + link bounce -> Code 43 (recovered); nvhda disable/restore OK; restart-gpu / disable-enable OK with link bounces; remove-scan re-enumerated as generic VGA then auto-reinstalled NVIDIA -> OK by 17:28 |
 | 17:29:04 | FurMark Vulkan 300 s soak (PM enabled) | **pass**: 49 samples, 100% util, peak 78 C, 0 events, GPU OK after; exit -1073741819 at teardown |
 | 17:29:19 | UAC prompt for `restart-xhci` tamper during FurMark | cancelled by user - not executed |
+| 17:38:17 | idle | link drop (9008/9003/9002) + Event 14 -> Code 43 (idle, ~3 min after the soak; NHI had been in RTD3 since 17:20:16) |
+| 17:46:43 | `restart-xhci` tamper (no FurMark) | ran on an already-Code-43 GPU (from 17:38:17); no change; GPU stayed Code 43 |
+| 17:49:18-17:51:42 | Under-load `restart-xhci` (F14) | step had no effect; later link drop 17:51:11 -> Event 14, GPU auto-restarted OK 17:51:36; FurMark crashed 17:51:42 |
+| 17:54:16-17:55:04 | Under-load `restart-gpu` (F15) | FurMark crashed; GPU OK; link bounce 17:54:33 |
+| 17:55:27-17:56:28 | Under-load `restart-tb-down` (F16) | GPU util 0% after step; FurMark crashed; GPU PnP OK; link bounce 17:55:46 |
+| 17:57:05-17:58:57 | Under-load `stop-container` (F17) | no effect; FurMark completed at 97% util; 0 events |
+| 17:59:15-18:01:5x | Under-load `restart-tb-up` (F18) | Code 12 for GPU + xHCI, codec gone, FurMark crashed 18:00:43, recovery started -> **BSOD 0x3B dxgkrnl.sys**, boot 18:02:05 |
+| 18:02:05-18:09:1x | after reboot 1 (idle) | dock re-enumerated at 18:02:38; **BSOD 0x7E RtUsbA64.sys** ~7 min later, boot 18:09:27 |
+| 18:09:27-18:25 | after reboot 2 | READY: GPU OK (38-39 C P8), xHCI OK, audio OK, Realtek USB Audio still on the 2017 driver; no further bugcheck |
 
 *(This table is updated as tests finish.)*
 
 ## Next tests
 
-- Root cause of the link drops: physical checks (reseat the dock's captive TB3 cable in the X13, reseat
-  the dock PSU barrel connector and outlet), watch whether drops stop. Consider a different TB3 cable
-  (if the dock's captive cable can be swapped - it cannot, so a different dock/host for A/B).
-- Tamper **under load** (needs UAC approvals; last prompt was cancelled): `restart-xhci`, `restart-gpu`,
-  `disable-enable-gpu`, `restart-tb-down`, `restart-tb-up`, `restart-tb-host`, `stop-container` while
-  FurMark is running and no link drop is in progress.
+- **Replace/remove the 2017 Realtek USB Audio driver** (`RtUsbA64.sys` 6.3.9600.97, `oem205.inf`,
+  `RtkUsbAD`) for the dock jack: uninstall the driver package (let inbox `usbaudio2.sys` bind
+  `USB\VID_17EF&PID_3064&MI_00`) or disable the device; then re-run idle + FurMark soak to confirm no
+  more 0x7E.
+- Copy `C:\Windows\Minidump\122826-31703-01.dmp` and `122826-26234-01.dmp` to a readable folder (one UAC)
+  or reboot with an elevated helper and parse them (`!analyze -v` / `minidump` Python package) to confirm
+  the stacks behind `dxgkrnl.sys` and `RtUsbA64.sys`.
+- Still untested under load: `disable-enable-gpu`, `remove-scan-gpu`, `restart-tb-host` (the last one is
+  expected to be as destructive as F18 - do it only deliberately, not with unsaved work).
 - Modern Standby (S0) suspend/resume with and without TB PM.
-- Repeated FurMark runs to estimate drop probability per minute and whether workload type matters.
-- The FurMark exit code -1073741819 (0xC0000005) on otherwise healthy runs: check without
-  `--disable-traces` / with the GUI; it is app-level (GPU stays OK), not a driver failure.
-- Check `stop-container` recovery: is a GPU `restart-device`, a container restart, or a service start
-  enough to clear "GPU is lost"? (F13 showed PnP OK but NVML lost until the next GPU reset.)
+- Root cause of the link drops: physical checks (reseat the dock's captive TB3 cable in the X13, reseat
+  the dock PSU barrel connector and outlet), watch whether drops stop.
+- Repeated FurMark runs to estimate drop probability per minute; the FurMark exit code -1073741819
+  (0xC0000005) on otherwise healthy runs (app-level, GPU stays OK).

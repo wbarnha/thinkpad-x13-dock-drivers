@@ -17,7 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-DockGpuDri
 What is committed: this README, `.gitignore`, and the four PowerShell scripts in `scripts\`.
 What is not committed: the 912 MB NVIDIA installer, Lenovo/Microsoft-style firmware reference packages, `tools\7zr.exe`, extracted files, and run logs - all fetched or regenerated locally.
 
-Stress testing: see `docs\stress-test-2026-12-28.md` and the `tests\` scripts (FurMark 2 Vulkan/OpenGL load, device lifecycle/sabotage steps, Thunderbolt runtime-D3 toggle). Headline: under FurMark load the dock GPU repeatedly failed with `nvlddmkm` Event 14 ("GPU Reset Required") -> Code 43, coinciding with Thunderbolt link re-enumeration; disabling TB runtime power management let a 90 s Vulkan run pass, but an idle link drop later still produced Code 43.
+Stress testing: see `docs\stress-test-2026-12-28.md` and the `tests\` scripts (FurMark 2 Vulkan/OpenGL load, device lifecycle/sabotage steps, Thunderbolt runtime-D3 toggle, under-load tamper runner, passive link watcher). Headline findings: (1) sporadic Thunderbolt link drops (`nhi` 9003 -> 9002) cause `nvlddmkm` Event 14 -> GPU Code 43 when they land during GPU activity; FurMark runs pass (up to 300 s, 78 C) when no drop lands. (2) Under-load device sabotage mostly caused app crashes or nothing, but restarting the dock's Thunderbolt *upstream switch port* under 100% GPU load produced Code 12 and a **BSOD 0x3B in dxgkrnl.sys**. (3) A second **BSOD 0x7E in RtUsbA64.sys** (the 2017 Realtek USB Audio driver from Lenovo V100044, for the dock's 3.5 mm jack) happened idle ~7 min after the first reboot - replacing/removing that driver is the next recommended step.
 
 ---
 
