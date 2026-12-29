@@ -184,6 +184,32 @@ Elevated cleanup (log `logs\crash\remove-rtusb-20261228-184532.log`; dock was no
   driver (`usbaudio2.inf` / `usbaudio.inf` / `wdma_usb.inf`) instead of `RtUsbA64.sys`, then repeat the
   idle/FurMark soak to confirm the 0x7E source is gone. Do NOT reinstall the Lenovo V100044 package.
 
+### Verification after Realtek removal (19:01-19:10)
+
+- **Reconnect #1 (18:47:21):** the link dropped 13 s later (18:47:34 `nhi` 9003 + `nvlddmkm` Event 14; 9002 at
+  18:47:36; RTD3 at 18:47:51). GPU was left **Code 47 `CM_PROB_HELD_FOR_EJECT`**, dock xHCI **Code 10
+  `CM_PROB_FAILED_START`**, 0 `VID_17EF` nodes. Elevated recovery (`logs\stress\fix-enum-20261228-185342.log`):
+  xHCI restart -> still Code 10; GPU restart -> `System reboot is needed...`, Code 14 `CM_PROB_NEED_RESTART`;
+  GPU remove + scan -> came back **Code 43** (`CM_PROB_FAILED_POST_START`), xHCI still Code 10. No BSOD.
+- **Physical unplug/replug (19:01:01-04, `nhi` 9008/9003 at 19:01:01, 9002 at 19:01:04, RTD3 at 19:01:20):**
+  everything enumerated OK - GPU `Status=OK` NVIDIA 32.0.15.8278 `oem56.inf` (arrival 19:01:05), `nvidia-smi`
+  works, xHCI OK, 10 `VID_17EF` nodes OK.
+- **3.5 mm audio binding (inbox driver confirmed):** `USB\VID_17EF&PID_3064&MI_00` = **"Lenovo Thunderbolt3
+  Graphics Dock Audio"**, `Status=OK`; DriverDesc `USB Audio Device`, Provider **Microsoft**, Version
+  **10.0.26100.10248**, INF **`wdma_usb.inf`**, service **`usbaudio`**. Audio endpoints present and OK:
+  `Headphones (Lenovo Thunderbolt3 Graphics Dock Audio)` and `Microphone (Lenovo Thunderbolt3 Graphics Dock
+  Audio)`. `RtkUsbAD`/`RtUsbA64.sys` is gone and never loaded.
+- **Idle watch 19:02:44-19:04:46 (120 s):** 0 link disconnects, 0 RTD3 events, 0 Event 14, GPU OK.
+- **FurMark Vulkan 1280x720 180 s (19:04:53-19:07:4x):** 23 samples, 100% util, peak 71 C. At **19:07:22**
+  (~149 s in) a link drop landed: `nhi` 9008/9003 + `nvlddmkm` Event 14, 9002 at 19:07:24, RTD3 at 19:07:50.
+  GPU -> **Code 43** (`CM_PROB_FAILED_POST_START`, arrival 19:07:26); nvidia-smi unusable. Dock xHCI and the
+  inbox audio device/endpoints **stayed OK** through the drop. No BSOD.
+- **Recovery 19:09:00:** elevated `pnputil /restart-device` GPU -> `Status=OK`, `nvidia-smi` 53-56 C P8;
+  readiness READY. No bugchecks since boot 18:32:27 (as of 19:10).
+- Conclusion: the Realtek `0x7E` source is removed and the jack works on the Microsoft inbox driver; the
+  remaining failure is the still-unexplained sporadic Thunderbolt link drop -> `nvlddmkm` Event 14 -> GPU
+  Code 43. No BSOD occurred during this reconnect/soak cycle.
+
 ## Revised working hypothesis (after F4-F10)
 
 The primary fault is **sporadic Thunderbolt link drops**: the dock disconnects for ~1-2 s and reconnects

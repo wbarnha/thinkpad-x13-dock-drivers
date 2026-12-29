@@ -208,7 +208,15 @@ else {
 $uninstall = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue
 foreach ($n in @('Lenovo Thunderbolt Graphics Dock Ethernet', 'Lenovo Thunderbolt 3 Graphics Dock USB Audio Driver')) {
     $hit = $uninstall | Where-Object { $_.DisplayName -eq $n } | Select-Object -First 1
-    Add-Check 'Dock' $n $(if ($hit) { 'PASS' } else { 'WARN' }) $(if ($hit) { "installed $($hit.DisplayVersion)" } else { 'not found in uninstall registry' })
+    if ($hit) {
+        Add-Check 'Dock' $n 'PASS' "installed $($hit.DisplayVersion)"
+    }
+    elseif ($n -match 'USB Audio') {
+        Add-Check 'Dock' $n 'INFO' 'not installed (expected: 2017 Realtek driver removed; jack uses inbox wdma_usb/usbaudio)'
+    }
+    else {
+        Add-Check 'Dock' $n 'WARN' 'not found in uninstall registry'
+    }
 }
 $old = $uninstall | Where-Object { $_.DisplayName -eq 'Lenovo Thunderbolt 3 Graphics Dock Driver' }
 Add-Check 'Dock' 'Lenovo Graphics Dock V100044 package' 'INFO' ("{0} entry(ies); keep its metadata + Realtek pieces, do not re-run its bundled 2017 NVIDIA driver" -f @($old).Count)
